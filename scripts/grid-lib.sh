@@ -19,6 +19,29 @@ grid_label() {
   printf '%s' "$1" | tr '/' '-'
 }
 
+# grid_wait_for_restore — block until continuum's startup auto-restore is
+# done, run just after starting a fresh tmux server (see start-grid.sh).
+#
+# One process covers the whole job: continuum_restore.sh runs resurrect's
+# restore.sh, and that runs the post-restore hook (grid-restore.sh) in the
+# foreground. When it exits, every session is back and every relaunch has
+# been typed. continuum.tmux launches it with & from the config's
+# run-shell, and tmux finishes loading the config before new-session
+# returns, so it is already running by the time this is called. The short
+# first wait only covers a slow fork. With restore off, nothing saved, or a
+# halt file, continuum skips the restore, and that wait is all it costs.
+# The 30s cap keeps a hung restore from blocking the launch forever.
+grid_wait_for_restore() {
+  _w=0
+  while [ "$_w" -lt 10 ] && ! pgrep -f 'continuum_restore\.sh' >/dev/null 2>&1; do
+    sleep 0.05; _w=$((_w + 1))
+  done
+  _w=0
+  while [ "$_w" -lt 300 ] && pgrep -f 'continuum_restore\.sh' >/dev/null 2>&1; do
+    sleep 0.1; _w=$((_w + 1))
+  done
+}
+
 # ── Pane arrangement ─────────────────────────────────────────────────────────
 # The grid is tiled by default, but a two-pane grid tiles into stacked rows —
 # fine for reading one long reply, wrong when you want two conversations side

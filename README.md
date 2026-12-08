@@ -650,6 +650,13 @@ private).
 - tmux-continuum must load _after_ `status-right` is set (it injects its
   autosave trigger into it), and its master branch has shipped broken — stay on
   the pinned tags.
+- Continuum auto-restores in the background about a second after _whatever_
+  starts the tmux server, `pdev`/`wdev` included. Building a grid during that
+  second gets saved panes merged into it, and `grid-restore.sh` types a second
+  `claude` into panes that already have one. So on a cold start
+  `start-grid.sh` holds the server open with a placeholder session, waits for
+  `continuum_restore.sh` to exit, and only then attaches to the restored grid
+  or turns the placeholder into a new one.
 - zsh expands aliases inside function bodies at _definition_ time; the grid
   launches Claude via `CLAUDE_CONFIG_DIR=... claude` rather than profile
   aliases for exactly that reason.
