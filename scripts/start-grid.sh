@@ -49,7 +49,39 @@ if [ $# -eq 0 ]; then
   exit 1
 fi
 
-if tmux has-session -t "$SESSION" 2>/dev/null; then
+# Cold start: no tmux server yet (after a reboot, after both grids were
+# stopped, after a crash). Whatever starts the server makes continuum
+# auto-restore the last save in the background: it waits about a second,
+# then has resurrect rebuild every saved session, and grid-restore.sh
+# relaunches claude in each restored shell. That used to race this script.
+# Resurrect merged the saved panes into the grid being built here (extra
+# panes, or the only pane killed and replaced), and grid-restore.sh, which
+# walks every session, could type a second claude into panes this script had
+# just set up. The result was duplicate panes running duplicate Claude
+# sessions, and only sometimes, depending on how far the build got in that
+# second.
+#
+# So this script starts the server itself, holding it open with a placeholder
+# session (creating the real one up front would invite the merge), and waits
+# for the restore to finish before touching anything. If the restore brought
+# this grid back, attach to it below, conversations and all. If not, the
+# placeholder becomes the grid. Killing it and creating a new session would
+# empty the server, it would exit, and the next new-session would set off
+# the restore again.
+BOOTED=""
+if ! tmux list-sessions >/dev/null 2>&1; then
+  boot="_grid_boot_$$"
+  tmux new-session -d -s "$boot" -n repos -c "$ROOT"
+  grid_wait_for_restore
+  if tmux has-session -t "=$SESSION" 2>/dev/null; then
+    tmux kill-session -t "=$boot"
+  else
+    tmux rename-session -t "=$boot" "$SESSION"
+    BOOTED=1
+  fi
+fi
+
+if [ -z "$BOOTED" ] && tmux has-session -t "$SESSION" 2>/dev/null; then
   echo "session '$SESSION' already exists — attaching (kill it first to rebuild)" >&2
   if [ -z "${TMUX:-}" ]; then exec tmux attach-session -t "$SESSION"
   else exec tmux switch-client -t "$SESSION"; fi
@@ -73,7 +105,7 @@ mkdir -p "$GRID_CONFIG"
   echo "GRID_PROFILE=$PROFILE"
 } > "$GRID_CONFIG/$SESSION.env"
 
-tmux new-session -d -s "$SESSION" -n repos -c "$ROOT"
+[ -n "$BOOTED" ] || tmux new-session -d -s "$SESSION" -n repos -c "$ROOT"
 
 tmux set-option -t "$SESSION" @grid_root    "$ROOT"
 tmux set-option -t "$SESSION" @grid_profile "$PROFILE"
