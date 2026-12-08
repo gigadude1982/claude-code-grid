@@ -49,39 +49,7 @@ if [ $# -eq 0 ]; then
   exit 1
 fi
 
-# Cold start: no tmux server yet (after a reboot, after both grids were
-# stopped, after a crash). Whatever starts the server makes continuum
-# auto-restore the last save in the background: it waits about a second,
-# then has resurrect rebuild every saved session, and grid-restore.sh
-# relaunches claude in each restored shell. That used to race this script.
-# Resurrect merged the saved panes into the grid being built here (extra
-# panes, or the only pane killed and replaced), and grid-restore.sh, which
-# walks every session, could type a second claude into panes this script had
-# just set up. The result was duplicate panes running duplicate Claude
-# sessions, and only sometimes, depending on how far the build got in that
-# second.
-#
-# So this script starts the server itself, holding it open with a placeholder
-# session (creating the real one up front would invite the merge), and waits
-# for the restore to finish before touching anything. If the restore brought
-# this grid back, attach to it below, conversations and all. If not, the
-# placeholder becomes the grid. Killing it and creating a new session would
-# empty the server, it would exit, and the next new-session would set off
-# the restore again.
-BOOTED=""
-if ! tmux list-sessions >/dev/null 2>&1; then
-  boot="_grid_boot_$$"
-  tmux new-session -d -s "$boot" -n repos -c "$ROOT"
-  grid_wait_for_restore
-  if tmux has-session -t "=$SESSION" 2>/dev/null; then
-    tmux kill-session -t "=$boot"
-  else
-    tmux rename-session -t "=$boot" "$SESSION"
-    BOOTED=1
-  fi
-fi
-
-if [ -z "$BOOTED" ] && tmux has-session -t "$SESSION" 2>/dev/null; then
+if tmux has-session -t "$SESSION" 2>/dev/null; then
   echo "session '$SESSION' already exists — attaching (kill it first to rebuild)" >&2
   if [ -z "${TMUX:-}" ]; then exec tmux attach-session -t "$SESSION"
   else exec tmux switch-client -t "$SESSION"; fi
@@ -105,7 +73,7 @@ mkdir -p "$GRID_CONFIG"
   echo "GRID_PROFILE=$PROFILE"
 } > "$GRID_CONFIG/$SESSION.env"
 
-[ -n "$BOOTED" ] || tmux new-session -d -s "$SESSION" -n repos -c "$ROOT"
+tmux new-session -d -s "$SESSION" -n repos -c "$ROOT"
 
 tmux set-option -t "$SESSION" @grid_root    "$ROOT"
 tmux set-option -t "$SESSION" @grid_profile "$PROFILE"
@@ -123,6 +91,21 @@ else
 fi
 tmux set-option -t "$SESSION" @grid_layout "$LAYOUT"
 
+# Resume. Continuum's auto-restore is off (tmux/grid.tmux.conf), because it
+# brought back every saved grid whenever the server started: wdev woke up
+# personal too, and its background restore raced this script into
+# duplicate panes. Resuming is done here instead, for this grid only. A
+# repo that was running in this grid's most recent save, and has a stored
+# conversation, starts with --continue. A grid stopped on purpose
+# (pdev-stop/wdev-stop, or the menu's quit) has a marker that makes its
+# older saves not count, so it starts fresh. A reboot, kill-server or crash
+# leaves no marker, so those resume. .repos still decides which panes
+# exist. The save only decides which of them pick up where they left off.
+SAVED=$(grid_saved_file "$SESSION")
+SAVED_DIRS=""
+[ -n "$SAVED" ] && SAVED_DIRS=$(grid_saved_dirs "$SAVED" "$SESSION")
+BUILT_DIRS=""
+
 i=0
 for rel in "$@"; do
   repo="$ROOT/$rel"
@@ -134,12 +117,26 @@ for rel in "$@"; do
     tmux split-window -t "$SESSION:0" -c "$ROOT"
     grid_apply_layout "$SESSION"
   fi
+  resume=""
+  if [ -n "$SAVED_DIRS" ] && print -r -- "$SAVED_DIRS" | grep -qxF -- "${repo:A}" \
+     && grid_has_conversation "$repo" "$PROFILE"; then
+    resume=resume
+  fi
+  [ -n "$BUILT_DIRS" ] && BUILT_DIRS+=$'\n'
+  BUILT_DIRS+="${repo:A}"
   "$SCRIPT_DIR/grid-pane.sh" "$SESSION:0.$i" "$repo" "$(grid_label "$rel")" \
-    "$(grid_color "$i")" "$STATE" "$PROFILE"
+    "$(grid_color "$i")" "$STATE" "$PROFILE" "$resume"
   i=$((i + 1))
 done
 
 grid_apply_layout "$SESSION"
+# Same repos in the same order as the save: put back the exact pane sizes
+# too, so sizes you'd dragged by hand survive a reboot. Anything else keeps
+# the named arrangement, because saved geometry for different panes would
+# just be wrong.
+if [ -n "$SAVED_DIRS" ] && [ "$SAVED_DIRS" = "$BUILT_DIRS" ]; then
+  tmux select-layout -t "$SESSION:0" "$(grid_saved_layout "$SAVED" "$SESSION")" 2>/dev/null
+fi
 tmux select-pane -t "$SESSION:0.0"
 if [ -z "${TMUX:-}" ]; then
   exec tmux -u attach-session -t "$SESSION"

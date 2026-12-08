@@ -483,11 +483,14 @@ source ~/dev/claude-code-grid/zsh/grid.zsh
   (`prefix+L`). Sweeps run at stop, on tmux session close, and at next launch —
   so kill-server and reboots can't leak worktrees. `pdev-sweep` catches the
   ones that were never tracked in the first place.
-- **Reboot persistence that actually resumes** — tmux-resurrect + continuum
-  restore the layout and directories; a post-restore hook
-  (`scripts/grid-restore.sh`) then rebuilds each pane's label and color and
-  relaunches Claude with `--continue` wherever a stored conversation exists. A
-  reboot picks up mid-conversation instead of leaving four anonymous shells.
+- **Reboot persistence that actually resumes, one grid at a time.** Continuum
+  auto-saves every 10 minutes. When you launch a grid, `start-grid.sh` reads
+  that grid's latest save and starts Claude with `--continue` in every repo
+  that was running and has a stored conversation. If the repos are the same,
+  hand-dragged pane sizes come back too. Only the grid you open is resumed, so
+  `wdev` after a reboot doesn't wake up `personal`. `pdev-stop`/`wdev-stop`
+  (and the menu's quit) mark a grid as stopped on purpose, so it starts fresh
+  next time.
 
 ## Repo layout
 
@@ -520,7 +523,8 @@ scripts/         the engine + helpers (all standalone, no state in-repo)
   grid-help.sh     prefix+? cheatsheet
   grid-menu.sh     prefix+Esc / F1 / ≡ main menu — OPTIONS / HELP / QUIT, btop-style
   grid-options.sh  the options screen: theme, title, layout, mute, party, broadcast, rain
-  grid-restore.sh  post-reboot relaunch with --continue
+  grid-restore.sh  relaunch with --continue after a manual prefix+Ctrl-r restore
+  grid-save.sh     continuum autosave wrapper: one save at a time, no duplicates
   grid-remote.sh   remote-access doctor: Tailscale / sshd / mosh / firewall / sleep
 
   claude-notify.sh      Claude hook → macOS banner + ntfy push, classified by
@@ -650,13 +654,20 @@ private).
 - tmux-continuum must load _after_ `status-right` is set (it injects its
   autosave trigger into it), and its master branch has shipped broken — stay on
   the pinned tags.
-- Continuum auto-restores in the background about a second after _whatever_
-  starts the tmux server, `pdev`/`wdev` included. Building a grid during that
-  second gets saved panes merged into it, and `grid-restore.sh` types a second
-  `claude` into panes that already have one. So on a cold start
-  `start-grid.sh` holds the server open with a placeholder session, waits for
-  `continuum_restore.sh` to exit, and only then attaches to the restored grid
-  or turns the placeholder into a new one.
+- Continuum's auto-restore is off on purpose. It restores _every_ saved
+  session about a second after _whatever_ starts the tmux server, so `wdev`
+  woke up `personal` too. Because it ran in the background, it also raced
+  `start-grid.sh`: saved panes got merged into the grid being built, and
+  `grid-restore.sh` typed a second `claude` into panes that already had one.
+  Resuming lives in `start-grid.sh` instead (`grid_saved_file` in
+  `grid-lib.sh`).
+- Two continuum autosaves can start together, because its trigger sits in
+  `status-right` and the second status line expands that more than once. In
+  the same second they write every line twice and can leave resurrect's `last`
+  pointing at a deleted file. `scripts/grid-save.sh` sits in front of
+  `save.sh` with a lock and a 30-second floor. It is set as
+  `@resurrect-save-script-path` _after_ resurrect loads, because loading
+  resurrect sets that option to its own `save.sh`.
 - zsh expands aliases inside function bodies at _definition_ time; the grid
   launches Claude via `CLAUDE_CONFIG_DIR=... claude` rather than profile
   aliases for exactly that reason.
