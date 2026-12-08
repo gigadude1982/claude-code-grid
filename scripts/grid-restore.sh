@@ -12,6 +12,10 @@
 # root/profile are re-read from <session>.env, and Claude is relaunched with
 # --continue wherever a stored conversation exists — so a reboot picks up
 # mid-conversation instead of cold.
+#
+# Only a manual restore (prefix+Ctrl-r) gets here now. Continuum's
+# auto-restore is off, and pdev/wdev resume through start-grid.sh one grid
+# at a time (see the persistence section of tmux/grid.tmux.conf).
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

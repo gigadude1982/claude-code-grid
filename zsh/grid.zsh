@@ -137,6 +137,10 @@ _grid_launch() {
 
 _grid_stop() {
   local session="$1"
+  # Stopped on purpose: the next launch starts fresh rather than resuming
+  # from this grid's last save (see grid_saved_file in grid-lib.sh). touch,
+  # not `: >`, because interactive shells with noclobber refuse to overwrite.
+  mkdir -p "$GRID_CONFIG" && touch "$GRID_CONFIG/$session.stopped"
   tmux kill-session -t "$session" 2>/dev/null
   sleep 1
   "$GRID_DIR/scripts/prune-worktrees.sh" "$GRID_CONFIG/$session.worktrees"

@@ -19,27 +19,55 @@ grid_label() {
   printf '%s' "$1" | tr '/' '-'
 }
 
-# grid_wait_for_restore — block until continuum's startup auto-restore is
-# done, run just after starting a fresh tmux server (see start-grid.sh).
-#
-# One process covers the whole job: continuum_restore.sh runs resurrect's
-# restore.sh, and that runs the post-restore hook (grid-restore.sh) in the
-# foreground. When it exits, every session is back and every relaunch has
-# been typed. continuum.tmux launches it with & from the config's
-# run-shell, and tmux finishes loading the config before new-session
-# returns, so it is already running by the time this is called. The short
-# first wait only covers a slow fork. With restore off, nothing saved, or a
-# halt file, continuum skips the restore, and that wait is all it costs.
-# The 30s cap keeps a hung restore from blocking the launch forever.
-grid_wait_for_restore() {
-  _w=0
-  while [ "$_w" -lt 10 ] && ! pgrep -f 'continuum_restore\.sh' >/dev/null 2>&1; do
-    sleep 0.05; _w=$((_w + 1))
+# ── Resuming from resurrect saves ────────────────────────────────────────────
+# Continuum still auto-saves every 10 minutes, but nothing restores
+# automatically any more. start-grid.sh reads the saves to decide which panes
+# of the grid being launched resume their conversation. See the comment there.
+
+# grid_resurrect_dir — where resurrect keeps its saves, from @resurrect-dir
+# when a server is up to ask, otherwise resurrect's default.
+grid_resurrect_dir() {
+  _d=$(tmux show-options -gqv @resurrect-dir 2>/dev/null)
+  [ -n "$_d" ] || _d="$HOME/.tmux/resurrect"
+  printf '%s\n' "$_d" | sed "s,^~,$HOME,; s,\$HOME,$HOME,g"
+}
+
+# grid_saved_file <session> — the newest save that has <session> in it, or
+# nothing. A save older than <session>.stopped doesn't count: that grid was
+# stopped on purpose afterwards (_grid_stop, grid-menu's shutdown), so the
+# next launch starts fresh instead of resuming what was deliberately ended.
+# Save names carry a sortable timestamp, so a reverse sort is newest
+# first, and once one save is older than the marker, all the rest are too.
+grid_saved_file() {
+  _stop="$GRID_CONFIG/$1.stopped"
+  # find, not a glob: start-grid.sh runs under zsh, where a glob that matches
+  # nothing (no saves yet) is an error rather than an empty list.
+  find "$(grid_resurrect_dir)" -maxdepth 1 -name 'tmux_resurrect_*.txt' 2>/dev/null | sort -r |
+  while IFS= read -r _f; do
+    if [ -e "$_stop" ] && ! [ "$_f" -nt "$_stop" ]; then break; fi
+    if awk -F'\t' -v s="$1" '$1 == "pane" && $2 == s { found = 1; exit } END { exit !found }' "$_f"; then
+      printf '%s\n' "$_f"
+      break
+    fi
   done
-  _w=0
-  while [ "$_w" -lt 300 ] && pgrep -f 'continuum_restore\.sh' >/dev/null 2>&1; do
-    sleep 0.1; _w=$((_w + 1))
-  done
+}
+
+# grid_saved_dirs <save-file> <session> — the grid window's pane directories,
+# one per line in pane order. Worktree paths are cut back to their repo, the
+# same way grid-restore.sh does it. The repo is what start-grid.sh compares
+# against, and the worktree may have been pruned since the save. Lines are
+# deduplicated by pane index, because overlapping autosaves have written
+# every line twice before (see grid-save.sh).
+grid_saved_dirs() {
+  awk -F'\t' -v s="$2" '$1 == "pane" && $2 == s && $3 == "0" && !seen[$6]++ {
+    d = substr($8, 2); sub(/\/\.claude\/worktrees\/.*/, "", d); print $6 "\t" d
+  }' "$1" | sort -n | cut -f2-
+}
+
+# grid_saved_layout <save-file> <session> — the grid window's tmux layout
+# string (the exact pane geometry), for select-layout.
+grid_saved_layout() {
+  awk -F'\t' -v s="$2" '$1 == "window" && $2 == s && $3 == "0" { print $7; exit }' "$1"
 }
 
 # ── Pane arrangement ─────────────────────────────────────────────────────────

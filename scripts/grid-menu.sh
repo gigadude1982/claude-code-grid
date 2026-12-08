@@ -188,6 +188,9 @@ shutdown() {
   local s state prunes=() others=()
   for s in "$@"; do
     [ -n "$s" ] || continue
+    # A deliberate quit: the next launch starts fresh rather than resuming
+    # from the last save, the same as pdev-stop (grid_saved_file).
+    touch "$GRID_CONFIG/$s.stopped" 2>/dev/null
     state="$GRID_CONFIG/$s.worktrees"
     [ -f "$state" ] && prunes+=("$state")
     [[ "$s" == "$sess" ]] || others+=("$s")
