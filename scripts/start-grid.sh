@@ -75,6 +75,13 @@ mkdir -p "$GRID_CONFIG"
 
 tmux new-session -d -s "$SESSION" -n repos -c "$ROOT"
 
+# The grids are separate worlds: closing one must not drop its terminal into
+# the other. With detach-on-destroy off (a common ~/.tmux.conf setting),
+# killing personal hands its client to work, so the pdev terminal suddenly
+# shows a second copy of the wdev grid. Scoped to this session so the global
+# preference still applies to everything else.
+tmux set-option -t "$SESSION" detach-on-destroy on
+
 tmux set-option -t "$SESSION" @grid_root    "$ROOT"
 tmux set-option -t "$SESSION" @grid_profile "$PROFILE"
 tmux set-option -t "$SESSION" @grid_state   "$STATE"
